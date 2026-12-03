@@ -45,7 +45,13 @@ class SessionLog:
 
     def summary(self):
         s = self.stats
-        return (
+        text = (
             f"本次请求 {s['api_requests']} 次（失败 {s['api_errors']}），"
             f"获取图片 {s['images']} 张（失败 {s['image_errors']}）"
         )
+        if s.get("web_requests"):
+            text += (
+                f"，网页接口 {s['web_requests']} 次"
+                f"（失败 {s.get('web_errors', 0)}）"
+            )
+        return text

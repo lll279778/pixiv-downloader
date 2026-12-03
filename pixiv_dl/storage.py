@@ -60,9 +60,16 @@ def save_illust(illust, pages):
 
 # ---------- 断点续扫 ----------
 
-def cursor_key(source, value):
-    """同一来源 + 同一个关键词/画师才算同一条进度。"""
-    return f"{source}|{value or 'me'}"
+def cursor_key(source, value, types=None):
+    """同一来源 + 同一个关键词/画师才算同一条进度。
+
+    画师/收藏的翻页地址里带 type 参数，所以类型选择也计入 key：
+    换了类型重新从头扫，避免拿旧 type 的翻页地址继续。
+    """
+    key = f"{source}|{value or 'me'}"
+    if types and source != config.SOURCE_SEARCH:
+        key += "|" + ",".join(sorted(types))
+    return key
 
 
 def get_cursor(key):

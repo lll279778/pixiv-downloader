@@ -68,12 +68,33 @@ def on_source_change(event=None):
     else:
         entry_label.config(text="关键词")
         entry_word.config(state="normal")
+    # 搜索范围只对关键词搜索有效，其他来源置灰
+    state = "normal" if source == config.SOURCE_SEARCH else "disabled"
+    chk_target_tag.config(state=state)
+    chk_target_caption.config(state=state)
+    chk_web_supp.config(state=state)
+
+
+# 关键词首尾常见的多余标点，多为输入法或复制粘贴带进来的
+_TRIM_CHARS = "·、，。；：,.;:！？!?…"
+
+
+def clean_word(word):
+    """去掉关键词首尾的标点和空白，返回清理后的词。"""
+    return word.strip().strip(_TRIM_CHARS).strip()
 
 
 def on_click():
     global task_thread
     source = var_source.get()
     value = entry_word.get().strip()
+    if source == config.SOURCE_SEARCH:
+        cleaned = clean_word(value)
+        if cleaned != value:
+            # 把清理后的词写回输入框，日志里也会显示实际搜索词
+            value = cleaned
+            entry_word.delete(0, "end")
+            entry_word.insert(0, value)
     if source == config.SOURCE_SEARCH and not value:
         label.config(text="请先输入关键词")
         return
@@ -94,12 +115,33 @@ def on_click():
     except ValueError:
         label.config(text="数量填正整数，浏览/点赞阈值填非负整数或留空，扫描上限填 0 或正整数")
         return
-    only_illust = var_only_illust.get()
+    types = []
+    if var_type_illust.get():
+        types.append(config.TYPE_ILLUST)
+    if var_type_manga.get():
+        types.append(config.TYPE_MANGA)
+    if not types:
+        label.config(text="至少选一种类型：插画或漫画")
+        return
+
+    targets = []
+    if var_target_tag.get():
+        targets.append("partial_match_for_tags")
+    if var_target_caption.get():
+        targets.append("title_and_caption")
+    if not targets:
+        label.config(text="搜索范围至少选一种：标签匹配或标题/说明匹配")
+        return
+    # 网页补充只对关键词搜索有意义；其他来源忽略这个勾选
+    web_supplement = var_web_supp.get() if source == config.SOURCE_SEARCH else False
 
     try:
-        config.save_download_dir(out_dir)
-    except OSError as exc:
-        label.config(text=f"保存下载目录失败：{exc}")
+        config.save_settings(
+            download_dir=out_dir, types=types, search_targets=targets,
+            web_supplement=web_supplement,
+        )
+    except (OSError, ValueError) as exc:
+        label.config(text=f"保存设置失败：{exc}")
         return
 
     while not panel_queue.empty():
@@ -120,7 +162,10 @@ def on_click():
     log = SessionLog(panel_queue)
     task_thread = threading.Thread(
         target=worker,
-        args=(log, source, value, limit, min_view, min_like, out_dir, only_illust, scan_max),
+        args=(
+            log, source, value, limit, min_view, min_like, out_dir, types,
+            scan_max, targets, web_supplement,
+        ),
         daemon=True,
     )
     task_thread.start()
@@ -179,8 +224,15 @@ def on_close():
 
 def main():
     global root, var_source, entry_label, entry_word, entry_limit, entry_view
-    global entry_like, entry_scan, var_only_illust, entry_dir, label, progress
+    global entry_like, entry_scan, entry_dir, label, progress
     global log_box, preview_label, btn_start, btn_stop
+    global var_type_illust, var_type_manga, var_target_tag, var_target_caption
+    global chk_target_tag, chk_target_caption, var_web_supp, chk_web_supp
+
+    try:
+        prefs = config.load_config()
+    except Exception:
+        prefs = {}
 
     root = tk.Tk()
     root.title("pixiv 原图下载")
@@ -232,9 +284,46 @@ def main():
     entry_scan.pack(side="left", padx=6)
     tk.Label(filter_row, text="（0 = 不限）").pack(side="left")
 
-    var_only_illust = tk.BooleanVar(value=True)
-    tk.Checkbutton(filter_row, text="只要插画（排除漫画）", variable=var_only_illust).pack(
-        side="left", padx=(10, 0)
+    # 类型 + 搜索范围（勾选结果会记住，下次启动沿用）
+    option_row = tk.Frame(root)
+    option_row.pack(fill="x", padx=10, pady=(6, 0))
+
+    saved_types = prefs.get("types")
+    if not isinstance(saved_types, list) or not saved_types:
+        saved_types = [config.TYPE_ILLUST]
+    var_type_illust = tk.BooleanVar(value=config.TYPE_ILLUST in saved_types)
+    var_type_manga = tk.BooleanVar(value=config.TYPE_MANGA in saved_types)
+
+    tk.Label(option_row, text="类型").pack(side="left")
+    tk.Checkbutton(option_row, text="插画", variable=var_type_illust).pack(
+        side="left", padx=(4, 0)
+    )
+    tk.Checkbutton(option_row, text="漫画", variable=var_type_manga).pack(
+        side="left", padx=(4, 0)
+    )
+
+    saved_targets = prefs.get("search_targets")
+    if not isinstance(saved_targets, list) or not saved_targets:
+        saved_targets = list(config.SEARCH_TARGETS)
+    var_target_tag = tk.BooleanVar(value="partial_match_for_tags" in saved_targets)
+    var_target_caption = tk.BooleanVar(value="title_and_caption" in saved_targets)
+
+    tk.Label(option_row, text="   搜索范围").pack(side="left")
+    chk_target_tag = tk.Checkbutton(option_row, text="标签匹配", variable=var_target_tag)
+    chk_target_tag.pack(side="left", padx=(4, 0))
+    chk_target_caption = tk.Checkbutton(
+        option_row, text="标题/说明匹配", variable=var_target_caption
+    )
+    chk_target_caption.pack(side="left", padx=(4, 0))
+    tk.Label(option_row, text="（仅关键词搜索生效）").pack(side="left")
+
+    var_web_supp = tk.BooleanVar(value=bool(prefs.get("web_supplement", True)))
+    chk_web_supp = tk.Checkbutton(
+        option_row, text="网页补充", variable=var_web_supp
+    )
+    chk_web_supp.pack(side="left", padx=(12, 0))
+    tk.Label(option_row, text="（补上 App 搜索漏掉的作品，请求会多一些）").pack(
+        side="left"
     )
 
     # 下载目录
@@ -247,10 +336,7 @@ def main():
     tk.Button(dir_row, text="浏览…", command=choose_dir).pack(side="left")
     tk.Button(dir_row, text="打开文件夹", command=open_folder).pack(side="left", padx=(4, 0))
 
-    try:
-        entry_dir.insert(0, config.load_config().get("download_dir", ""))
-    except Exception:
-        pass
+    entry_dir.insert(0, prefs.get("download_dir", ""))
 
     label = tk.Label(root, text="选择来源后点开始", anchor="w")
     label.pack(fill="x", padx=10, pady=(6, 0))

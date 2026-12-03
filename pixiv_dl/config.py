@@ -32,6 +32,21 @@ RETRY_MAX_DELAY = 30.0     # 单次等待上限
 # 限速
 IMAGE_INTERVAL = 0.5       # 每张图之间的间隔
 PAGE_INTERVAL = 0.5        # 翻页之间的间隔
+API_INTERVAL = 1.5         # 任意两次 API 请求之间的最小间隔，避免连发触发 429
+
+# 限流保护
+RATE_LIMIT_COOLDOWN = 300  # 碰到 429 后全局冷却多少秒（pixiv 配额恢复通常要更久）
+MAX_CONSECUTIVE_IMAGE_FAILURES = 5  # 图片连续失败多少次就停任务
+
+# 搜索范围：默认标签 + 标题/说明，按作品 ID 去重后取并集。
+# 只搜标签会漏掉标题或说明里带关键词的作品，只留一项可以省请求。
+# 界面上可以关掉其中一种，worker 按用户的选择传入。
+SEARCH_TARGETS = ("partial_match_for_tags", "title_and_caption")
+
+# 作品类型：界面上对应「插画」「漫画」两个勾选，至少选一种。
+TYPE_ILLUST = "illust"
+TYPE_MANGA = "manga"
+TYPES = (TYPE_ILLUST, TYPE_MANGA)
 
 # 搜索接口单次查询最多能翻到约 5000 个作品（offset 再大就返回空）。
 # 所以按月切时间窗，每个窗单独享受这个额度；某个窗超过额度就再二分。
@@ -50,12 +65,17 @@ def load_config():
         return json.load(f)
 
 
-def save_download_dir(out_dir):
-    """把新的下载目录写回 config.json，下次启动还是它。"""
+def save_settings(**updates):
+    """把界面上的选择写回 config.json，下次启动沿用；未知字段原样保留。"""
     cfg = load_config()
-    cfg["download_dir"] = out_dir
+    cfg.update(updates)
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
+
+
+def save_download_dir(out_dir):
+    """兼容旧调用：只改下载目录。"""
+    save_settings(download_dir=out_dir)
 
 
 def proxy_dict(cfg):
