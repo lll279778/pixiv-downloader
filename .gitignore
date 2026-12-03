@@ -1,6 +1,7 @@
 config.json
 pixiv.db
 downloads/
+logs/
 build/
 dist/
 *.spec
